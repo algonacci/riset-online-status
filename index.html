@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Network Diagnostic Tool</title>
+    <link
+      rel="stylesheet"
+      type="text/css"
+      href="https://cdn.jsdelivr.net/npm/toastify-js/src/toastify.min.css"
+    />
+    <style>
+      body {
+        font-family: "Segoe UI", sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        min-height: 100vh;
+        margin: 0;
+        background: #f0f2f5;
+        padding: 20px;
+      }
+      .card {
+        background: white;
+        padding: 2rem;
+        border-radius: 20px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+        text-align: center;
+        width: 350px;
+        z-index: 10;
+      }
+
+      .status-dot {
+        height: 14px;
+        width: 14px;
+        border-radius: 50%;
+        display: inline-block;
+        margin-right: 12px;
+        transition: all 0.4s ease;
+      }
+      .online {
+        background-color: #00c853;
+        box-shadow: 0 0 12px rgba(0, 200, 83, 0.5);
+      }
+      .offline {
+        background-color: #d50000;
+        box-shadow: 0 0 12px rgba(213, 0, 0, 0.5);
+      }
+      .suspicious {
+        background-color: #ffab00;
+        animation: blink 0.8s infinite;
+      }
+
+      @keyframes blink {
+        0% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.3;
+        }
+        100% {
+          opacity: 1;
+        }
+      }
+
+      h2 {
+        margin: 0;
+        font-size: 1.6rem;
+        color: #1a237e;
+      }
+      p {
+        color: #546e7a;
+        font-size: 0.9rem;
+        margin-top: 10px;
+      }
+
+      /* Log Styles */
+      .log-container {
+        margin-top: 20px;
+        width: 350px;
+        background: #fff;
+        border-radius: 12px;
+        padding: 15px;
+        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.05);
+        max-height: 200px;
+        overflow-y: auto;
+      }
+      .log-title {
+        font-size: 0.8rem;
+        font-weight: bold;
+        color: #90a4ae;
+        text-transform: uppercase;
+        margin-bottom: 10px;
+        display: block;
+      }
+      .log-item {
+        font-family: "Courier New", Courier, monospace;
+        font-size: 0.75rem;
+        padding: 5px 0;
+        border-bottom: 1px solid #f1f1f1;
+        display: flex;
+        justify-content: space-between;
+      }
+      .log-online {
+        color: #00c853;
+      }
+      .log-offline {
+        color: #d50000;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div style="display: flex; align-items: center; justify-content: center">
+        <span id="dot" class="status-dot online"></span>
+        <h2 id="statusText">System Ready</h2>
+      </div>
+      <p id="subText">Initializing diagnostics...</p>
+    </div>
+
+    <div class="log-container">
+      <span class="log-title">Connection History Log</span>
+      <div id="logList"></div>
+    </div>
+
+    <audio
+      id="onlineSound"
+      src="https://www.soundjay.com/buttons/sounds/button-1.mp3"
+      preload="auto"
+    ></audio>
+    <audio
+      id="offlineSound"
+      src="https://www.soundjay.com/misc/sounds/fail-buzzer-01.mp3"
+      preload="auto"
+    ></audio>
+
+    <script src="https://cdn.jsdelivr.net/npm/toastify-js"></script>
+    <script>
+      const statusText = document.getElementById("statusText");
+      const subText = document.getElementById("subText");
+      const dot = document.getElementById("dot");
+      const logList = document.getElementById("logList");
+
+      let isConfirmedOnline = true;
+      let checkTimeout = null;
+
+      function addLog(status) {
+        const now = new Date();
+        const timeStr = now.toLocaleTimeString("id-ID");
+        const logItem = document.createElement("div");
+        logItem.className = "log-item";
+
+        const statusClass = status === "ONLINE" ? "log-online" : "log-offline";
+        logItem.innerHTML = `<span>[${timeStr}]</span> <span class="${statusClass}">${status}</span>`;
+
+        logList.insertBefore(logItem, logList.firstChild);
+      }
+
+      async function pingGoogle() {
+        try {
+          // Trik cache-busting buat technologist
+          await fetch(
+            `https://connectivitycheck.gstatic.com/generate_204?t=${Date.now()}`,
+            {
+              mode: "no-cors",
+              cache: "no-store",
+              signal: AbortSignal.timeout(2500),
+            },
+          );
+          return true;
+        } catch (err) {
+          return false;
+        }
+      }
+
+      async function updateStatus(isFromEvent = false) {
+        if (isFromEvent && !navigator.onLine) {
+          dot.className = "status-dot suspicious";
+          subText.innerText = "Mendeteksi gangguan jaringan...";
+        }
+
+        const result = await pingGoogle();
+
+        if (result) {
+          if (!isConfirmedOnline) {
+            showToast("Back Online!", "#00c853");
+            document.getElementById("onlineSound").play();
+            addLog("ONLINE");
+          }
+          setOnlineState();
+        } else {
+          if (isConfirmedOnline) {
+            showToast("Koneksi Terputus", "#d50000");
+            document.getElementById("offlineSound").play();
+            addLog("OFFLINE");
+          }
+          setOfflineState();
+        }
+      }
+
+      function setOnlineState() {
+        isConfirmedOnline = true;
+        statusText.innerText = "Online";
+        subText.innerText = "Koneksi internet stabil.";
+        dot.className = "status-dot online";
+        resetPolling(30000); // Cek tiap 30 detik pas sehat
+      }
+
+      function setOfflineState() {
+        isConfirmedOnline = false;
+        statusText.innerText = "Offline";
+        subText.innerText = "Internet mati. Re-checking...";
+        dot.className = "status-dot offline";
+        resetPolling(5000); // Cek tiap 5 detik pas mati
+      }
+
+      function resetPolling(ms) {
+        clearTimeout(checkTimeout);
+        checkTimeout = setTimeout(updateStatus, ms);
+      }
+
+      function showToast(msg, color) {
+        Toastify({
+          text: msg,
+          duration: 3000,
+          gravity: "bottom",
+          position: "right",
+          style: { background: color, borderRadius: "10px" },
+        }).showToast();
+      }
+
+      window.addEventListener("online", () => updateStatus(true));
+      window.addEventListener("offline", () => updateStatus(true));
+
+      // Start
+      addLog("MONITOR START");
+      updateStatus();
+    </script>
+  </body>
+</html>
